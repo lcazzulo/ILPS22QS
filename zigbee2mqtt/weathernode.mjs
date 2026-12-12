@@ -12,5 +12,10 @@ export default {
     model: 'WeatherNode',
     vendor: 'DIY',
     description: 'Outdoor temperature and pressure sensor (ESP32-C6)',
-    extend: [m.temperature(), m.pressure()],
+    extend: [
+        m.temperature(),
+        // The firmware sends the pressure in 0.1 hPa steps as scaledValue; the
+        // default measuredValue is only in whole hPa.
+        m.pressure({attribute: 'scaledValue', scale: 10}),
+    ],
 };

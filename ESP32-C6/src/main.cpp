@@ -9,6 +9,7 @@
 #include <Wire.h>
 #include <Zigbee.h>
 
+#include "FinePressureSensor.h"
 #include "ILPS22QS.h"
 #include "TMP117.h"
 
@@ -16,8 +17,8 @@
 // own temperature instead, which reads well above the real one.
 static constexpr bool FAKE_TEMPERATURE = false;
 
-// Same for the ILPS22QS: sends a made-up pressure that rises 1 hPa per minute
-// from 1000 to 1029 hPa, then starts over.
+// Same for the ILPS22QS: sends a made-up pressure that rises 0.1 hPa every
+// 10 s from 1000.0 to 1029.9 hPa, then starts over.
 static constexpr bool FAKE_PRESSURE = false;
 
 static constexpr uint8_t TEMPERATURE_ENDPOINT = 10;
@@ -29,7 +30,7 @@ static constexpr uint32_t START_RETRY_MS = 60000;
 static TMP117 tmp117;
 static ILPS22QS ilps22qs;
 static ZigbeeTempSensor zbTemperature(TEMPERATURE_ENDPOINT);
-static ZigbeePressureSensor zbPressure(PRESSURE_ENDPOINT);
+static FinePressureSensor zbPressure(PRESSURE_ENDPOINT);
 
 // Called by the Zigbee task when the coordinator answers one of our messages.
 static void onZigbeeResponse(zb_cmd_type_t command, esp_zb_zcl_status_t status,
@@ -50,7 +51,7 @@ static bool readTemperature(float &temperature) {
 
 static bool readPressure(float &pressure) {
   if (FAKE_PRESSURE) {
-    pressure = 1000 + (millis() / 60000) % 30;
+    pressure = 1000 + (millis() / 10000) % 300 / 10.0f;
     return true;
   }
   float ilpsTemperature;  // not sent, the TMP117 is more accurate
@@ -76,10 +77,8 @@ static void reportPressure() {
     return;
   }
 
-  // The standard Zigbee pressure value is in whole hPa.
-  const int16_t rounded = lroundf(pressure);
-  const bool sent = zbPressure.setPressure(rounded) && zbPressure.report();
-  Serial.printf("%s %d hPa (measured %.2f)\n", sent ? "Sent" : "Could not send", rounded, pressure);
+  const bool sent = zbPressure.setPressureHpa(pressure) && zbPressure.reportFine();
+  Serial.printf("%s %.1f hPa\n", sent ? "Sent" : "Could not send", pressure);
 }
 
 static void checkResetButton() {
@@ -113,7 +112,9 @@ void setup() {
   zbTemperature.setMinMaxValue(-40, 85);
   Zigbee.addEndpoint(&zbTemperature);
   zbPressure.setManufacturerAndModel("DIY", "WeatherNode");
-  zbPressure.setMinMaxValue(260, 1260);
+  if (!zbPressure.begin(260, 1260)) {
+    Serial.println("Could not set up the 0.1 hPa pressure attributes");
+  }
   Zigbee.addEndpoint(&zbPressure);
   Zigbee.onGlobalDefaultResponse(onZigbeeResponse);
 
