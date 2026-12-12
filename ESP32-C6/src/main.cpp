@@ -1,54 +1,120 @@
-// Step 1, bench test: read both sensors and print the values over USB.
+// Step 1, Zigbee without sleep: join Zigbee2MQTT and send the TMP117
+// temperature every 10 s. USB stays connected, so the log is always visible.
 // Wiring: see WIRING.md (SDA = D4, SCL = D5, sensors powered from 3V3).
+//
+// Hold BOOT for 5 s to forget the network and pair again.
 
 #include <Arduino.h>
 #include <Wire.h>
+#include <Zigbee.h>
 
-#include "ILPS22QS.h"
 #include "TMP117.h"
 
-static constexpr uint32_t READ_INTERVAL_MS = 1000;
+// Set to true to test Zigbee before the TMP117 is soldered: sends the chip's
+// own temperature instead, which reads well above the real one.
+static constexpr bool FAKE_TEMPERATURE = false;
+
+static constexpr uint8_t TEMPERATURE_ENDPOINT = 10;
+static constexpr uint32_t REPORT_INTERVAL_MS = 10000;
+static constexpr uint32_t RESET_HOLD_MS = 5000;
+static constexpr uint32_t START_RETRY_MS = 60000;
 
 static TMP117 tmp117;
-static ILPS22QS ilps22qs;
+static ZigbeeTempSensor zbTemperature(TEMPERATURE_ENDPOINT);
 
-static void scanI2C() {
-  Serial.println("I2C scan (expected: 0x4a TMP117, 0x5c ILPS22QS):");
-  int found = 0;
-  for (uint8_t address = 0x08; address < 0x78; address++) {
-    Wire.beginTransmission(address);
-    if (Wire.endTransmission() == 0) {
-      Serial.printf("  device at 0x%02x\n", address);
-      found++;
-    }
+// Called by the Zigbee task when the coordinator answers one of our messages.
+static void onZigbeeResponse(zb_cmd_type_t command, esp_zb_zcl_status_t status,
+                             uint8_t endpoint, uint16_t cluster) {
+  if (command != ZB_CMD_REPORT_ATTRIBUTE) return;
+  Serial.printf("  coordinator answered: %s (endpoint %u, cluster 0x%04x)\n",
+                esp_zb_zcl_status_to_name(status), endpoint, cluster);
+}
+
+static bool readTemperature(float &temperature) {
+  if (FAKE_TEMPERATURE) {
+    temperature = temperatureRead();
+    return true;
   }
-  if (found == 0) Serial.println("  nothing found: check 3V3, GND, SDA (D4), SCL (D5)");
+  // begin() on every pass, so the sensor can be plugged in while this is running.
+  return tmp117.begin() && tmp117.read(temperature);
+}
+
+static void measureAndReport() {
+  float temperature;
+  if (!readTemperature(temperature)) {
+    Serial.println("TMP117 not responding, nothing sent");
+    return;
+  }
+
+  // First update the value stored in the endpoint, then send it.
+  const bool sent = zbTemperature.setTemperature(temperature) && zbTemperature.reportTemperature();
+  Serial.printf("%s %.2f C\n", sent ? "Sent" : "Could not send", temperature);
+}
+
+static void checkResetButton() {
+  static uint32_t pressedAt = 0;
+  static bool pressed = false;
+
+  if (digitalRead(BOOT_PIN) == HIGH) {
+    pressed = false;
+    return;
+  }
+  if (!pressed) {
+    pressed = true;
+    pressedAt = millis();
+  } else if (millis() - pressedAt > RESET_HOLD_MS) {
+    Serial.println("Forgetting the network and restarting");
+    Serial.flush();
+    Zigbee.factoryReset();  // restarts the chip
+  }
 }
 
 void setup() {
   Serial.begin(115200);
   delay(2000);  // give the USB serial monitor time to connect
-  Serial.println("\nILPS22QS + TMP117 bench test");
+  Serial.println("\nZigbee weather node, step 1");
 
+  pinMode(BOOT_PIN, INPUT_PULLUP);
   Wire.begin(SDA, SCL);
-  scanI2C();
+
+  // Describe the device. This must happen before Zigbee.begin().
+  zbTemperature.setManufacturerAndModel("DIY", "WeatherNode");
+  zbTemperature.setMinMaxValue(-40, 85);
+  Zigbee.addEndpoint(&zbTemperature);
+  Zigbee.onGlobalDefaultResponse(onZigbeeResponse);
+
+  // Returns once the radio is searching (new device) or back on its network
+  // (already paired). Waits up to 30 s.
+  if (!Zigbee.begin(ZIGBEE_END_DEVICE)) {
+    Serial.println("Could not reach the saved network, will keep trying");
+  }
 }
 
 void loop() {
-  // begin() on every pass, so a sensor can be plugged in while this is running.
-  float temperature, pressure, ilpsTemperature;
+  static bool wasConnected = false;
+  static uint32_t lastReport = 0;
+  static uint32_t lastMessage = 0;
 
-  if (tmp117.begin() && tmp117.read(temperature)) {
-    Serial.printf("TMP117    %.2f C\n", temperature);
+  checkResetButton();
+
+  if (!Zigbee.connected()) {
+    if (millis() - lastMessage > 2000) {
+      lastMessage = millis();
+      Serial.println("Waiting for the network (is Permit join on?)");
+    }
+    // A restart searches every channel again, in case the network moved.
+    if (!Zigbee.started() && millis() > START_RETRY_MS) ESP.restart();
   } else {
-    Serial.println("TMP117    not responding");
+    if (!wasConnected) {
+      wasConnected = true;
+      lastReport = millis();
+      Serial.println("Connected");
+    }
+    if (millis() - lastReport >= REPORT_INTERVAL_MS) {
+      lastReport = millis();
+      measureAndReport();
+    }
   }
 
-  if (ilps22qs.begin() && ilps22qs.read(pressure, ilpsTemperature)) {
-    Serial.printf("ILPS22QS  %.2f hPa  %.2f C\n", pressure, ilpsTemperature);
-  } else {
-    Serial.println("ILPS22QS  not responding");
-  }
-
-  delay(READ_INTERVAL_MS);
+  delay(50);
 }

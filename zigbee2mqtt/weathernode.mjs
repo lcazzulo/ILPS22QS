@@ -1,0 +1,16 @@
+// Zigbee2MQTT 2.x external converter for the ESP32-C6 weather node.
+//
+// Install: copy to the external_converters folder in the Zigbee2MQTT data
+// directory (next to configuration.yaml), restart Zigbee2MQTT, then click
+// Reconfigure on the device page while the node is awake.
+
+import * as m from 'zigbee-herdsman-converters/lib/modernExtend';
+
+export default {
+    // Must match setManufacturerAndModel() in ESP32-C6/src/main.cpp.
+    zigbeeModel: ['WeatherNode'],
+    model: 'WeatherNode',
+    vendor: 'DIY',
+    description: 'Outdoor temperature sensor (ESP32-C6)',
+    extend: [m.temperature()],
+};
