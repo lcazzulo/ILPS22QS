@@ -1,0 +1,16 @@
+[Unit]
+Description=ILPS22QS pressure/temperature MQTT publisher
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=luca
+Group=i2c
+WorkingDirectory=/home/luca/ilps22qs
+EnvironmentFile=-/home/luca/ilps22qs/ilps22qs.env
+ExecStart=/home/luca/ilps22qs/venv/bin/python -u ilps22qs_mqtt.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

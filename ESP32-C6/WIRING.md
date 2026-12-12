@@ -1,0 +1,61 @@
+# Outdoor Zigbee sensor: wiring memo
+
+XIAO ESP32-C6 + TMP117 + ILPS22QS, powered by 3× AA NiMH (Energizer NH15, 2300 mAh).
+
+> **Never plug in USB-C while the batteries are connected.** The board's charger is
+> for Li-ion only and can overheat NiMH cells or make them leak. Switch off first.
+
+## Sensors (both share the same four wires)
+
+| Sensor pin      | XIAO pin    |
+|-----------------|-------------|
+| VCC / VIN / 3V3 | 3V3         |
+| GND             | GND         |
+| SDA             | D4 (GPIO22) |
+| SCL             | D5 (GPIO23) |
+
+- I2C addresses: TMP117 `0x4a`, ILPS22QS `0x5c`.
+- Keep the existing address/CS wires or jumpers on the sensor boards.
+- Do not power the sensors from BAT+ (up to 4.2 V).
+
+## Battery and voltage measurement
+
+```
+Battery + ──[switch]──┬────────── BAT+
+                      │
+                   [220 kΩ]
+                      │
+                      ├────┬───── D0 / A0 (GPIO0)
+                      │    │
+                   [220 kΩ] [100 nF]
+                      │    │
+Battery − ────────────┴────┴───── BAT− / GND
+```
+
+- BAT+ and BAT− are the pads on the underside of the board.
+- D0 sees half the battery voltage; the firmware multiplies it by 2.
+- The divider is on the XIAO side of the switch, so nothing drains when it is off.
+
+## Checks before first power-up
+
+1. Batteries out: no short between BAT+ and BAT−, or between 3V3 and GND.
+2. Batteries in, switch off: polarity correct, pack at 4.2 V or less.
+3. Switch on: D0 to GND reads about half the pack voltage.
+
+## Use
+
+- **Programming:** switch off, then connect USB-C.
+- **Running:** USB-C unplugged, then switch on.
+- **Charging:** take the cells out and use a NiMH charger. Let them rest for a few
+  hours, then check the pack is at 4.2 V or less before switching on.
+
+## Parts
+
+- Seeed XIAO ESP32-C6
+- TMP117 and ILPS22QS boards
+- 3× AA NiMH cells and holder
+- 2× 220 kΩ resistors
+- 1× 100 nF ceramic capacitor (marked "104")
+- Small switch for the battery + wire
+- TFA 98.1114.02 cover (inside Ø 60 × 160 mm)
+- Slim plastic box or tube for the electronics
