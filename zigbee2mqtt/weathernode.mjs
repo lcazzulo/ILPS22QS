@@ -11,6 +11,6 @@ export default {
     zigbeeModel: ['WeatherNode'],
     model: 'WeatherNode',
     vendor: 'DIY',
-    description: 'Outdoor temperature sensor (ESP32-C6)',
-    extend: [m.temperature()],
+    description: 'Outdoor temperature and pressure sensor (ESP32-C6)',
+    extend: [m.temperature(), m.pressure()],
 };
