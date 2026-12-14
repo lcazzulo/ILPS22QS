@@ -1,5 +1,6 @@
 // Step 2, Zigbee with deep sleep: wake up every minute, measure, send the
-// TMP117 temperature and the ILPS22QS pressure to Zigbee2MQTT, sleep again.
+// TMP117 temperature, SHT45 humidity, ILPS22QS pressure, and LTR390 light and UV
+// index to Zigbee2MQTT, sleep again. A missing sensor is skipped.
 // Wiring: see WIRING.md (SDA = D4, SCL = D5, sensors powered from 3V3).
 //
 // The USB serial port disappears while the chip sleeps. Set STAY_AWAKE to true
@@ -17,6 +18,8 @@
 
 #include "FinePressureSensor.h"
 #include "ILPS22QS.h"
+#include "LTR390.h"
+#include "SHT45.h"
 #include "TMP117.h"
 
 static constexpr bool STAY_AWAKE = false;
@@ -29,8 +32,22 @@ static constexpr bool FAKE_TEMPERATURE = false;
 // 10 s from 1000.0 to 1029.9 hPa, then starts over.
 static constexpr bool FAKE_PRESSURE = false;
 
-static constexpr uint8_t TEMPERATURE_ENDPOINT = 10;
+// Same for the SHT45: sends a made-up humidity that rises 1 % per minute from
+// 40 to 89 %, then starts over.
+static constexpr bool FAKE_HUMIDITY = false;
+
+// Same for the LTR390: each minute the made-up light rises by 1000 lux (from 1000
+// to 50000) and the UV index by 0.2 (from 0.2 to 10), then they start over.
+static constexpr bool FAKE_LIGHT = false;
+
+// Light lost in the window above the LTR390: 1 = no window. To calibrate, divide
+// the real UV index by the one shown while this is 1.
+static constexpr float WINDOW_FACTOR = 1.0f;
+
+static constexpr uint8_t TEMPERATURE_ENDPOINT = 10;  // also humidity
 static constexpr uint8_t PRESSURE_ENDPOINT = 11;
+static constexpr uint8_t LIGHT_ENDPOINT = 12;
+static constexpr uint8_t UV_ENDPOINT = 13;
 static constexpr uint8_t COORDINATOR_ENDPOINT = 1;  // the one Zigbee2MQTT uses
 
 static constexpr uint32_t WAKE_INTERVAL_MS = 60000;   // from one wake-up to the next
@@ -44,23 +61,39 @@ static constexpr uint32_t RESET_HOLD_MS = 5000;
 
 static TMP117 tmp117;
 static ILPS22QS ilps22qs;
+static SHT45 sht45;
+static LTR390 ltr390;
 static ZigbeeTempSensor zbTemperature(TEMPERATURE_ENDPOINT);
 static FinePressureSensor zbPressure(PRESSURE_ENDPOINT);
+static ZigbeeIlluminanceSensor zbLight(LIGHT_ENDPOINT);
+static ZigbeeAnalog zbUv(UV_ENDPOINT);  // Zigbee has no standard type for UV index
 
-struct Measurement {
-  bool hasTemperature;
-  bool hasPressure;
-  float temperature;
-  float pressure;
+// One value we measure and send, and where it lives in the Zigbee device.
+struct Reading {
+  const char *unit;
+  int decimals;  // in the log
+  uint8_t endpoint;
+  uint16_t cluster;
+  uint16_t attribute;
+  bool valid;               // the sensor answered
+  float value;
+  volatile bool confirmed;  // set by the Zigbee task when the coordinator answers
 };
-static Measurement latest;
+
+static Reading temperature = {"C", 2, TEMPERATURE_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT,
+                              ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_VALUE_ID};
+static Reading humidity = {"%RH", 1, TEMPERATURE_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT,
+                           ESP_ZB_ZCL_ATTR_REL_HUMIDITY_MEASUREMENT_VALUE_ID};
+static Reading pressure = {"hPa", 1, PRESSURE_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT,
+                           ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_SCALED_VALUE_ID};
+static Reading light = {"lux", 0, LIGHT_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_ILLUMINANCE_MEASUREMENT,
+                        ESP_ZB_ZCL_ATTR_ILLUMINANCE_MEASUREMENT_MEASURED_VALUE_ID};
+static Reading uvIndex = {"UV index", 1, UV_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_ANALOG_INPUT,
+                          ESP_ZB_ZCL_ATTR_ANALOG_INPUT_PRESENT_VALUE_ID};
+static Reading *const readings[] = {&temperature, &humidity, &pressure, &light, &uvIndex};
 
 static bool pairing = false;      // this start began without a saved network
 static bool manualStart = false;  // RESET, switch-on or upload, not a timed wake-up
-
-// Set by the Zigbee task when the coordinator confirms a value.
-static volatile bool temperatureConfirmed;
-static volatile bool pressureConfirmed;
 
 // Kept in RTC memory, which survives deep sleep.
 RTC_DATA_ATTR static uint8_t failedWakes = 0;
@@ -72,33 +105,63 @@ static void onZigbeeResponse(zb_cmd_type_t command, esp_zb_zcl_status_t status,
   Serial.printf("  coordinator answered: %s (endpoint %u, cluster 0x%04x)\n",
                 esp_zb_zcl_status_to_name(status), endpoint, cluster);
   if (status != ESP_ZB_ZCL_STATUS_SUCCESS) return;
-  if (endpoint == TEMPERATURE_ENDPOINT) temperatureConfirmed = true;
-  if (endpoint == PRESSURE_ENDPOINT) pressureConfirmed = true;
+  for (Reading *r : readings) {
+    if (r->endpoint == endpoint && r->cluster == cluster) r->confirmed = true;
+  }
 }
 
-static bool readTemperature(float &temperature) {
+// The read functions call begin() on every pass, so a sensor can be plugged in
+// while this is running.
+static bool readTemperature() {
   if (FAKE_TEMPERATURE) {
-    temperature = temperatureRead();
+    temperature.value = temperatureRead();
     return true;
   }
-  // begin() on every pass, so the sensor can be plugged in while this is running.
-  return tmp117.begin() && tmp117.read(temperature);
+  return tmp117.begin() && tmp117.read(temperature.value);
 }
 
-static bool readPressure(float &pressure) {
+static bool readPressure() {
   if (FAKE_PRESSURE) {
-    pressure = 1000 + (time(nullptr) / 10) % 300 / 10.0f;  // this clock runs during sleep
+    pressure.value = 1000 + (time(nullptr) / 10) % 300 / 10.0f;  // this clock runs during sleep
     return true;
   }
   float ilpsTemperature;  // not sent, the TMP117 is more accurate
-  return ilps22qs.begin() && ilps22qs.read(pressure, ilpsTemperature);
+  return ilps22qs.begin() && ilps22qs.read(pressure.value, ilpsTemperature);
+}
+
+static bool readHumidity() {
+  if (FAKE_HUMIDITY) {
+    humidity.value = 40 + (time(nullptr) / 60) % 50;
+    return true;
+  }
+  float shtTemperature;  // not sent, the TMP117 is more accurate
+  return sht45.begin() && sht45.read(humidity.value, shtTemperature);
+}
+
+static bool readLight() {
+  if (FAKE_LIGHT) {
+    const int step = 1 + (time(nullptr) / 60) % 50;
+    light.value = step * 1000;
+    uvIndex.value = step * 0.2f;
+    return true;
+  }
+  return ltr390.begin() && ltr390.read(light.value, uvIndex.value, WINDOW_FACTOR);
 }
 
 static void measure() {
-  latest.hasTemperature = readTemperature(latest.temperature);
-  latest.hasPressure = readPressure(latest.pressure);
-  if (!latest.hasTemperature) Serial.println("TMP117 not responding");
-  if (!latest.hasPressure) Serial.println("ILPS22QS not responding");
+  temperature.valid = readTemperature();
+  pressure.valid = readPressure();
+  humidity.valid = readHumidity();
+  light.valid = uvIndex.valid = readLight();
+  if (!temperature.valid) Serial.println("TMP117 not responding");
+  if (!pressure.valid) Serial.println("ILPS22QS not responding");
+  if (!humidity.valid) Serial.println("SHT45 not responding");
+  if (!light.valid) Serial.println("LTR390 not responding");
+}
+
+// Zigbee sends light on a logarithmic scale; 0 means too dark to measure.
+static uint16_t luxToZigbee(float lux) {
+  return lux < 1 ? 0 : (uint16_t)min(lroundf(10000 * log10f(lux)) + 1, 0xFFFEL);
 }
 
 // Sends one value straight to the coordinator. The library's own report functions
@@ -123,27 +186,26 @@ static bool reportToCoordinator(uint8_t endpoint, uint16_t cluster, uint16_t att
 // Sends the latest values and waits for the answers. Repeats what was not
 // confirmed. Returns true if everything we had to send was confirmed.
 static bool sendLatest() {
-  temperatureConfirmed = !latest.hasTemperature;
-  pressureConfirmed = !latest.hasPressure;
+  for (Reading *r : readings) r->confirmed = !r->valid;
 
   // First update the values stored in the endpoints, then send them.
-  if (latest.hasTemperature) zbTemperature.setTemperature(latest.temperature);
-  if (latest.hasPressure) zbPressure.setPressureHpa(latest.pressure);
+  if (temperature.valid) zbTemperature.setTemperature(temperature.value);
+  if (humidity.valid) zbTemperature.setHumidity(humidity.value);
+  if (pressure.valid) zbPressure.setPressureHpa(pressure.value);
+  if (light.valid) zbLight.setIlluminance(luxToZigbee(light.value));
+  if (uvIndex.valid) zbUv.setAnalogInput(uvIndex.value);
 
   for (int attempt = 0; attempt < SEND_ATTEMPTS; attempt++) {
-    if (!temperatureConfirmed) {
-      const bool sent = reportToCoordinator(TEMPERATURE_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT,
-                                            ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_VALUE_ID);
-      Serial.printf("%s %.2f C\n", sent ? "Sent" : "Could not send", latest.temperature);
-    }
-    if (!pressureConfirmed) {
-      const bool sent = reportToCoordinator(PRESSURE_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT,
-                                            ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_SCALED_VALUE_ID);
-      Serial.printf("%s %.1f hPa\n", sent ? "Sent" : "Could not send", latest.pressure);
+    for (Reading *r : readings) {
+      if (r->confirmed) continue;
+      const bool sent = reportToCoordinator(r->endpoint, r->cluster, r->attribute);
+      Serial.printf("%s %.*f %s\n", sent ? "Sent" : "Could not send", r->decimals, r->value, r->unit);
     }
     const uint32_t start = millis();
     while (millis() - start < ANSWER_TIMEOUT_MS) {
-      if (temperatureConfirmed && pressureConfirmed) return true;
+      bool allConfirmed = true;
+      for (Reading *r : readings) allConfirmed = allConfirmed && r->confirmed;
+      if (allConfirmed) return true;
       delay(5);
     }
   }
@@ -227,6 +289,7 @@ void setup() {
   // Describe the device. This must happen before Zigbee.begin().
   zbTemperature.setManufacturerAndModel("DIY", "WeatherNode");
   zbTemperature.setMinMaxValue(-40, 85);
+  zbTemperature.addHumiditySensor(0, 100, 1);
   // Tells Zigbee2MQTT not to expect the node to be always reachable. The battery
   // level is not measured yet: 100 % is a placeholder, 255 means unknown voltage.
   zbTemperature.setPowerSource(ZB_POWER_SOURCE_BATTERY, 100, 255);
@@ -236,6 +299,13 @@ void setup() {
     Serial.println("Could not set up the 0.1 hPa pressure attributes");
   }
   Zigbee.addEndpoint(&zbPressure);
+  zbLight.setManufacturerAndModel("DIY", "WeatherNode");
+  zbLight.setMinMaxValue(1, 0xFFFE);
+  Zigbee.addEndpoint(&zbLight);
+  zbUv.setManufacturerAndModel("DIY", "WeatherNode");
+  zbUv.addAnalogInput();
+  zbUv.setAnalogInputDescription("UV index");
+  Zigbee.addEndpoint(&zbUv);
   Zigbee.onGlobalDefaultResponse(onZigbeeResponse);
 
   // Returns once the radio is searching (new device) or back on its network

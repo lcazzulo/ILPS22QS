@@ -1,11 +1,11 @@
 # Outdoor Zigbee sensor: wiring memo
 
-XIAO ESP32-C6 + TMP117 + ILPS22QS, powered by 3× AA NiMH (Energizer NH15, 2300 mAh).
+XIAO ESP32-C6 + TMP117 + ILPS22QS + SHT45 + LTR390, powered by 3× AA NiMH (Energizer NH15, 2300 mAh).
 
 > **Never plug in USB-C while the batteries are connected.** The board's charger is
 > for Li-ion only and can overheat NiMH cells or make them leak. Switch off first.
 
-## Sensors (both share the same four wires)
+## Sensors (all share the same four wires)
 
 | Sensor pin      | XIAO pin    |
 |-----------------|-------------|
@@ -14,7 +14,10 @@ XIAO ESP32-C6 + TMP117 + ILPS22QS, powered by 3× AA NiMH (Energizer NH15, 2300 
 | SDA             | D4 (GPIO22) |
 | SCL             | D5 (GPIO23) |
 
-- I2C addresses: TMP117 `0x4a`, ILPS22QS `0x5c`.
+- I2C addresses: TMP117 `0x4a`, ILPS22QS `0x5c`, SHT45 `0x44`, LTR390 `0x53`.
+- SHT45: leave the white PTFE filter on, and mount it in moving air.
+- LTR390: needs a clear view of the sky, through a window that lets UV pass.
+- **Not tested yet:** SHT45 and LTR390. The code is written, but has not run with the real sensors.
 - Keep the existing address/CS wires or jumpers on the sensor boards.
 - Do not power the sensors from BAT+ (up to 4.2 V).
 
@@ -53,6 +56,8 @@ Battery − ────────────┴────┴────�
 
 - Seeed XIAO ESP32-C6
 - TMP117 and ILPS22QS boards
+- Adafruit SHT45 board with PTFE filter (product 6174)
+- LTR390 board
 - 3× AA NiMH cells and holder
 - 2× 220 kΩ resistors
 - 1× 100 nF ceramic capacitor (marked "104")
