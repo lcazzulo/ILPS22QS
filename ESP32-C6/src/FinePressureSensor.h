@@ -3,6 +3,9 @@
 // The standard MeasuredValue attribute is in whole hPa. The same cluster has
 // optional attributes for finer values: ScaledValue = pressure in Pa x 10^Scale.
 // With Scale = -1, ScaledValue is in steps of 10 Pa = 0.1 hPa.
+//
+// MeasuredValue stays "unknown" on purpose: each time it is updated, the Zigbee
+// stack sends it by itself, which would double the number of radio messages.
 #pragma once
 
 #include <Zigbee.h>
@@ -21,19 +24,19 @@ public:
     constexpr uint8_t READ_REPORT = READ | ESP_ZB_ZCL_ATTR_ACCESS_REPORTING;
 
     return setMinMaxValue(lroundf(minHpa), lroundf(maxHpa))
+           && setDefaultValue(ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_VALUE_UNKNOWN)
            && add(ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_SCALED_VALUE_ID, ESP_ZB_ZCL_ATTR_TYPE_S16, READ_REPORT, &value)
            && add(ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_MIN_SCALED_VALUE_ID, ESP_ZB_ZCL_ATTR_TYPE_S16, READ, &min)
            && add(ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_MAX_SCALED_VALUE_ID, ESP_ZB_ZCL_ATTR_TYPE_S16, READ, &max)
            && add(ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_SCALE_ID, ESP_ZB_ZCL_ATTR_TYPE_S8, READ, &scale);
   }
 
-  // Updates both the whole-hPa and the 0.1 hPa value.
+  // Updates the 0.1 hPa value. Send it with reportFine().
   bool setPressureHpa(float hpa) {
     int16_t tenths = toTenths(hpa);
-    return setPressure(lroundf(hpa))
-           && setClusterAttribute(ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
-                                  ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_SCALED_VALUE_ID, &tenths)
-                == ESP_ZB_ZCL_STATUS_SUCCESS;
+    return setClusterAttribute(ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+                               ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_SCALED_VALUE_ID, &tenths)
+           == ESP_ZB_ZCL_STATUS_SUCCESS;
   }
 
   // Sends the 0.1 hPa value.
