@@ -15,7 +15,8 @@ export default {
     extend: [
         m.temperature(),
         // The firmware sends the pressure in 0.1 hPa steps as scaledValue; the
-        // default measuredValue is only in whole hPa.
-        m.pressure({attribute: 'scaledValue', scale: 10}),
+        // default measuredValue is only in whole hPa. The unit is set here because
+        // the library's default is kPa in some versions.
+        m.pressure({attribute: 'scaledValue', scale: 10, unit: 'hPa'}),
     ],
 };
