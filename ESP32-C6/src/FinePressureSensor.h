@@ -31,23 +31,12 @@ public:
            && add(ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_SCALE_ID, ESP_ZB_ZCL_ATTR_TYPE_S8, READ, &scale);
   }
 
-  // Updates the 0.1 hPa value. Send it with reportFine().
+  // Updates the 0.1 hPa value (ScaledValue). It is sent separately.
   bool setPressureHpa(float hpa) {
     int16_t tenths = toTenths(hpa);
     return setClusterAttribute(ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
                                ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_SCALED_VALUE_ID, &tenths)
            == ESP_ZB_ZCL_STATUS_SUCCESS;
-  }
-
-  // Sends the 0.1 hPa value.
-  bool reportFine() {
-    esp_zb_zcl_report_attr_cmd_t cmd = {};
-    cmd.address_mode = ESP_ZB_APS_ADDR_MODE_DST_ADDR_ENDP_NOT_PRESENT;
-    cmd.attributeID = ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_SCALED_VALUE_ID;
-    cmd.direction = ESP_ZB_ZCL_CMD_DIRECTION_TO_CLI;
-    cmd.clusterID = ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT;
-    cmd.zcl_basic_cmd.src_endpoint = _endpoint;
-    return reportClusterAttribute(&cmd);
   }
 
 private:
