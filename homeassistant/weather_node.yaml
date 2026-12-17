@@ -1,0 +1,73 @@
+# Home Assistant package for the Zigbee weather node: values worked out from
+# what the node sends through Zigbee2MQTT.
+#
+# Install: copy to the packages folder of Home Assistant and make sure
+# configuration.yaml contains:
+#
+#   homeassistant:
+#     packages: !include_dir_named packages
+#
+# Then restart Home Assistant (Developer tools > YAML > Check configuration first).
+#
+# Uses the node's entities as named in Home Assistant (device "Weather Station"):
+# sensor.weather_station_temperature, _pressure and _humidity. Temperature and
+# pressure were renamed by hand from sensor.0x9ccc01fffe18ae2c_...
+
+template:
+  - sensor:
+      # Same formula as the Pi script (pressure.py): hypsometric formula with the
+      # standard lapse rate, using the outdoor temperature.
+      - name: "Weather Station sea-level pressure"
+        unique_id: weather_station_pressure_sea_level
+        unit_of_measurement: "hPa"
+        device_class: atmospheric_pressure
+        state_class: measurement
+        availability: >
+          {{ has_value('sensor.weather_station_pressure')
+             and has_value('sensor.weather_station_temperature') }}
+        state: >
+          {% set altitude = 140 %}
+          {% set p = states('sensor.weather_station_pressure') | float %}
+          {% set t = states('sensor.weather_station_temperature') | float %}
+          {% set lapse = 0.0065 * altitude %}
+          {{ (p * (1 - lapse / (t + lapse + 273.15)) ** -5.257) | round(1) }}
+
+      # Magnus formula. Needs the SHT45.
+      - name: "Weather Station dew point"
+        unique_id: weather_station_dew_point
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        availability: >
+          {{ has_value('sensor.weather_station_temperature')
+             and states('sensor.weather_station_humidity') | float(0) > 0 }}
+        state: >
+          {% set t = states('sensor.weather_station_temperature') | float %}
+          {% set rh = states('sensor.weather_station_humidity') | float %}
+          {% set gamma = (rh / 100) | log + 17.62 * t / (243.12 + t) %}
+          {{ (243.12 * gamma / (17.62 - gamma)) | round(1) }}
+
+sensor:
+  # Pressure trend over 3 hours, like the Pi script: the average of the last
+  # 5 minutes minus the average of the same 5 minutes 3 hours earlier.
+  # Uses the station pressure, so temperature changes do not affect it.
+  - platform: statistics
+    name: "Weather Station pressure 5 min average"
+    unique_id: weather_station_pressure_5min
+    entity_id: sensor.weather_station_pressure
+    state_characteristic: mean
+    max_age:
+      minutes: 5
+    sampling_size: 20
+    precision: 2
+
+  # Shows a value before 3 hours of history exist; it is only reliable after that.
+  - platform: statistics
+    name: "Weather Station pressure trend 3h"
+    unique_id: weather_station_pressure_trend_3h
+    entity_id: sensor.weather_station_pressure_5_min_average
+    state_characteristic: change
+    max_age:
+      hours: 3
+    sampling_size: 400
+    precision: 1
