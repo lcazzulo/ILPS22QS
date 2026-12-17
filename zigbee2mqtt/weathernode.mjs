@@ -30,5 +30,8 @@ export default {
             precision: 1,
             reporting: {min: '10_SECONDS', max: '1_HOUR', change: 1},
         }),
+        // Percentage and voltage (in 0.1 V steps), both sent by the node about
+        // once an hour, so no reporting is set up.
+        m.battery({voltage: true, percentageReporting: false}),
     ],
 };

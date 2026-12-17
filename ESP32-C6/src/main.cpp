@@ -1,6 +1,7 @@
 // Step 2, Zigbee with deep sleep: wake up every minute, measure, send the
 // TMP117 temperature, SHT45 humidity, ILPS22QS pressure, and LTR390 light and UV
-// index to Zigbee2MQTT, sleep again. A missing sensor is skipped.
+// index to Zigbee2MQTT, sleep again. A missing sensor is skipped. The battery
+// voltage is sent about once an hour, and at every wake-up after RESET.
 // Wiring: see WIRING.md (SDA = D4, SCL = D5, sensors powered from 3V3).
 //
 // The USB serial port disappears while the chip sleeps. Set STAY_AWAKE to true
@@ -14,6 +15,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <Zigbee.h>
+#include <zcl/esp_zigbee_zcl_power_config.h>
 #include <time.h>
 
 #include "FinePressureSensor.h"
@@ -43,6 +45,17 @@ static constexpr bool FAKE_LIGHT = false;
 // Light lost in the window above the LTR390: 1 = no window. To calibrate, divide
 // the real UV index by the one shown while this is 1.
 static constexpr float WINDOW_FACTOR = 1.0f;
+
+// Sends a made-up battery voltage that falls 0.1 V per minute from 4.0 to 3.3 V,
+// then starts over. Also sends it at every wake-up instead of hourly.
+static constexpr bool FAKE_BATTERY = false;
+
+// Battery voltage, measured on D0 through the 2 x 220 kOhm divider (WIRING.md).
+// To calibrate, divide the pack voltage on a multimeter by the one reported
+// while this is 1.
+static constexpr float BATTERY_CALIBRATION = 1.0f;
+static constexpr uint8_t BATTERY_PIN = A0;  // D0
+static constexpr int BATTERY_EVERY_WAKES = 60;
 
 static constexpr uint8_t TEMPERATURE_ENDPOINT = 10;  // also humidity
 static constexpr uint8_t PRESSURE_ENDPOINT = 11;
@@ -90,13 +103,20 @@ static Reading light = {"lux", 0, LIGHT_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_ILLUMINA
                         ESP_ZB_ZCL_ATTR_ILLUMINANCE_MEASUREMENT_MEASURED_VALUE_ID};
 static Reading uvIndex = {"UV index", 1, UV_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_ANALOG_INPUT,
                           ESP_ZB_ZCL_ATTR_ANALOG_INPUT_PRESENT_VALUE_ID};
-static Reading *const readings[] = {&temperature, &humidity, &pressure, &light, &uvIndex};
+static Reading batteryVoltage = {"V", 1, TEMPERATURE_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG,
+                                  ESP_ZB_ZCL_ATTR_POWER_CONFIG_BATTERY_VOLTAGE_ID};
+static Reading batteryPercent = {"% battery", 0, TEMPERATURE_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG,
+                                 ESP_ZB_ZCL_ATTR_POWER_CONFIG_BATTERY_PERCENTAGE_REMAINING_ID};
+static Reading *const readings[] = {&temperature, &humidity, &pressure, &light,
+                                    &uvIndex, &batteryVoltage, &batteryPercent};
 
 static bool pairing = false;      // this start began without a saved network
 static bool manualStart = false;  // RESET, switch-on or upload, not a timed wake-up
 
 // Kept in RTC memory, which survives deep sleep.
 RTC_DATA_ATTR static uint8_t failedWakes = 0;
+RTC_DATA_ATTR static uint8_t wakesSinceBattery = BATTERY_EVERY_WAKES;  // measure on the first wake
+static bool batteryHour = false;  // this timed wake-up should send the battery
 
 // Called by the Zigbee task when the coordinator answers one of our messages.
 static void onZigbeeResponse(zb_cmd_type_t command, esp_zb_zcl_status_t status,
@@ -105,8 +125,13 @@ static void onZigbeeResponse(zb_cmd_type_t command, esp_zb_zcl_status_t status,
   Serial.printf("  coordinator answered: %s (endpoint %u, cluster 0x%04x)\n",
                 esp_zb_zcl_status_to_name(status), endpoint, cluster);
   if (status != ESP_ZB_ZCL_STATUS_SUCCESS) return;
+  // Answers do not say which attribute they are for. Both battery values share
+  // a cluster, so each answer confirms the first one still waiting.
   for (Reading *r : readings) {
-    if (r->endpoint == endpoint && r->cluster == cluster) r->confirmed = true;
+    if (!r->confirmed && r->endpoint == endpoint && r->cluster == cluster) {
+      r->confirmed = true;
+      break;
+    }
   }
 }
 
@@ -148,6 +173,39 @@ static bool readLight() {
   return ltr390.begin() && ltr390.read(light.value, uvIndex.value, WINDOW_FACTOR);
 }
 
+// Remaining charge of 3 NiMH cells from their voltage at rest. NiMH voltage is
+// almost flat for most of the discharge, so this is only a rough guide.
+static float batteryPercentFromVoltage(float volts) {
+  static const float table[][2] = {{4.05f, 100}, {3.90f, 90}, {3.80f, 75}, {3.75f, 60}, {3.70f, 45},
+                                   {3.65f, 30},  {3.60f, 20}, {3.50f, 10}, {3.40f, 5},  {3.30f, 0}};
+  if (volts >= table[0][0]) return 100;
+  for (size_t i = 1; i < sizeof(table) / sizeof(table[0]); i++) {
+    if (volts >= table[i][0]) {
+      const float fraction = (volts - table[i][0]) / (table[i - 1][0] - table[i][0]);
+      return table[i][1] + fraction * (table[i - 1][1] - table[i][1]);
+    }
+  }
+  return 0;
+}
+
+static bool readBattery() {
+  if (FAKE_BATTERY) {
+    batteryVoltage.value = 4.0f - (time(nullptr) / 60) % 8 * 0.1f;
+  } else {
+    uint32_t millivolts = 0;
+    for (int i = 0; i < 16; i++) millivolts += analogReadMilliVolts(BATTERY_PIN);
+    batteryVoltage.value = millivolts / 16 * 2 / 1000.0f * BATTERY_CALIBRATION;  // divider halves it
+    // Without the divider, D0 floats and reads something meaningless.
+    if (batteryVoltage.value < 2.5f) return false;
+  }
+  batteryPercent.value = batteryPercentFromVoltage(batteryVoltage.value);
+  return true;
+}
+
+static bool batteryDue() {
+  return batteryHour || manualStart || pairing || STAY_AWAKE || FAKE_BATTERY;
+}
+
 static void measure() {
   temperature.valid = readTemperature();
   pressure.valid = readPressure();
@@ -157,6 +215,16 @@ static void measure() {
   if (!pressure.valid) Serial.println("ILPS22QS not responding");
   if (!humidity.valid) Serial.println("SHT45 not responding");
   if (!light.valid) Serial.println("LTR390 not responding");
+  if (batteryDue()) {
+    batteryVoltage.valid = batteryPercent.valid = readBattery();
+    if (batteryVoltage.valid) {
+      wakesSinceBattery = 0;
+    } else {
+      Serial.println("Battery not measured, is the divider on D0 connected?");
+    }
+  } else {
+    batteryVoltage.valid = batteryPercent.valid = false;
+  }
 }
 
 // Zigbee sends light on a logarithmic scale; 0 means too dark to measure.
@@ -194,6 +262,10 @@ static bool sendLatest() {
   if (pressure.valid) zbPressure.setPressureHpa(pressure.value);
   if (light.valid) zbLight.setIlluminance(luxToZigbee(light.value));
   if (uvIndex.valid) zbUv.setAnalogInput(uvIndex.value);
+  if (batteryVoltage.valid) {
+    zbTemperature.setBatteryVoltage(lroundf(batteryVoltage.value * 10));  // in 0.1 V steps
+    zbTemperature.setBatteryPercentage(lroundf(batteryPercent.value));
+  }
 
   for (int attempt = 0; attempt < SEND_ATTEMPTS; attempt++) {
     for (Reading *r : readings) {
@@ -250,6 +322,17 @@ static void deepSleep(uint64_t sleepMs) {
   esp_deep_sleep_start();
 }
 
+// The library adds the battery voltage as a value that can only be read, not
+// sent by the node itself. Allow sending it.
+static void makeBatteryVoltageReportable() {
+  if (!esp_zb_lock_acquire(portMAX_DELAY)) return;
+  esp_zb_zcl_attr_t *attr = esp_zb_zcl_get_attribute(TEMPERATURE_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG,
+                                                     ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+                                                     ESP_ZB_ZCL_ATTR_POWER_CONFIG_BATTERY_VOLTAGE_ID);
+  if (attr) attr->access |= ESP_ZB_ZCL_ATTR_ACCESS_REPORTING;
+  esp_zb_lock_release();
+}
+
 static bool startedByHand() {
   switch (esp_reset_reason()) {
     case ESP_RST_POWERON:  // also the RESET button
@@ -279,6 +362,8 @@ void setup() {
   Serial.println("\nZigbee weather node, step 2");
 
   manualStart = startedByHand();
+  if (wakesSinceBattery < BATTERY_EVERY_WAKES) wakesSinceBattery++;
+  batteryHour = wakesSinceBattery >= BATTERY_EVERY_WAKES;
 
   pinMode(BOOT_PIN, INPUT_PULLUP);
   Wire.begin(SDA, SCL);
@@ -291,7 +376,7 @@ void setup() {
   zbTemperature.setMinMaxValue(-40, 85);
   zbTemperature.addHumiditySensor(0, 100, 1);
   // Tells Zigbee2MQTT not to expect the node to be always reachable. The battery
-  // level is not measured yet: 100 % is a placeholder, 255 means unknown voltage.
+  // values are placeholders until the first measurement: 100 %, 255 = unknown.
   zbTemperature.setPowerSource(ZB_POWER_SOURCE_BATTERY, 100, 255);
   Zigbee.addEndpoint(&zbTemperature);
   zbPressure.setManufacturerAndModel("DIY", "WeatherNode");
@@ -320,6 +405,7 @@ void setup() {
     ESP.restart();
   }
   pairing = esp_zb_bdb_is_factory_new();
+  makeBatteryVoltageReportable();
 }
 
 void loop() {
