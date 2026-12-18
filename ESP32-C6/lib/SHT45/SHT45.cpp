@@ -36,6 +36,10 @@ bool SHT45::readWords(uint16_t &first, uint16_t &second) {
 }
 
 bool SHT45::begin() {
+  // Check that something answers first: sending a command to a missing sensor
+  // makes the I2C library log an error.
+  _wire.beginTransmission(_address);
+  if (_wire.endTransmission() != 0) return false;
   if (!command(CMD_SOFT_RESET)) return false;
   delay(RESET_MS);
   uint16_t high, low;

@@ -76,7 +76,29 @@ static TMP117 tmp117;
 static ILPS22QS ilps22qs;
 static SHT45 sht45;
 static LTR390 ltr390;
-static ZigbeeTempSensor zbTemperature(TEMPERATURE_ENDPOINT);
+// Temperature endpoint that can also send the battery voltage. The library adds
+// the voltage as a value Zigbee2MQTT can only read; the Zigbee stack stops with
+// an assertion if the node tries to send it. This marks it as sendable, the way
+// FinePressureSensor adds its 0.1 hPa value. Call after setPowerSource() and
+// before Zigbee.addEndpoint().
+class WeatherTempSensor : public ZigbeeTempSensor {
+public:
+  using ZigbeeTempSensor::ZigbeeTempSensor;
+
+  bool allowBatteryVoltageReport() {
+    esp_zb_attribute_list_t *attr = esp_zb_cluster_list_get_cluster(
+      _cluster_list, ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+    for (; attr; attr = attr->next) {
+      if (attr->attribute.id == ESP_ZB_ZCL_ATTR_POWER_CONFIG_BATTERY_VOLTAGE_ID) {
+        attr->attribute.access |= ESP_ZB_ZCL_ATTR_ACCESS_REPORTING;
+        return true;
+      }
+    }
+    return false;
+  }
+};
+static WeatherTempSensor zbTemperature(TEMPERATURE_ENDPOINT);
+static bool batteryVoltageSendable = false;
 static FinePressureSensor zbPressure(PRESSURE_ENDPOINT);
 static ZigbeeIlluminanceSensor zbLight(LIGHT_ENDPOINT);
 static ZigbeeAnalog zbUv(UV_ENDPOINT);  // Zigbee has no standard type for UV index
@@ -117,6 +139,7 @@ static bool manualStart = false;  // RESET, switch-on or upload, not a timed wak
 RTC_DATA_ATTR static uint8_t failedWakes = 0;
 RTC_DATA_ATTR static uint8_t wakesSinceBattery = BATTERY_EVERY_WAKES;  // measure on the first wake
 static bool batteryHour = false;  // this timed wake-up should send the battery
+static bool afterCrash = false;   // restarted by a crash or watchdog
 
 // Called by the Zigbee task when the coordinator answers one of our messages.
 static void onZigbeeResponse(zb_cmd_type_t command, esp_zb_zcl_status_t status,
@@ -202,7 +225,10 @@ static bool readBattery() {
   return true;
 }
 
+// Skipped after a crash: a crash restart also resets the hourly counter, so a
+// battery problem would otherwise restart the node over and over.
 static bool batteryDue() {
+  if (afterCrash) return false;
   return batteryHour || manualStart || pairing || STAY_AWAKE || FAKE_BATTERY;
 }
 
@@ -217,7 +243,8 @@ static void measure() {
   if (!light.valid) Serial.println("LTR390 not responding");
   if (batteryDue()) {
     batteryVoltage.valid = batteryPercent.valid = readBattery();
-    if (batteryVoltage.valid) {
+    batteryVoltage.valid = batteryVoltage.valid && batteryVoltageSendable;
+    if (batteryPercent.valid) {
       wakesSinceBattery = 0;
     } else {
       Serial.println("Battery not measured, is the divider on D0 connected?");
@@ -264,8 +291,8 @@ static bool sendLatest() {
   if (uvIndex.valid) zbUv.setAnalogInput(uvIndex.value);
   if (batteryVoltage.valid) {
     zbTemperature.setBatteryVoltage(lroundf(batteryVoltage.value * 10));  // in 0.1 V steps
-    zbTemperature.setBatteryPercentage(lroundf(batteryPercent.value));
   }
+  if (batteryPercent.valid) zbTemperature.setBatteryPercentage(lroundf(batteryPercent.value));
 
   for (int attempt = 0; attempt < SEND_ATTEMPTS; attempt++) {
     for (Reading *r : readings) {
@@ -322,17 +349,6 @@ static void deepSleep(uint64_t sleepMs) {
   esp_deep_sleep_start();
 }
 
-// The library adds the battery voltage as a value that can only be read, not
-// sent by the node itself. Allow sending it.
-static void makeBatteryVoltageReportable() {
-  if (!esp_zb_lock_acquire(portMAX_DELAY)) return;
-  esp_zb_zcl_attr_t *attr = esp_zb_zcl_get_attribute(TEMPERATURE_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG,
-                                                     ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
-                                                     ESP_ZB_ZCL_ATTR_POWER_CONFIG_BATTERY_VOLTAGE_ID);
-  if (attr) attr->access |= ESP_ZB_ZCL_ATTR_ACCESS_REPORTING;
-  esp_zb_lock_release();
-}
-
 static bool startedByHand() {
   switch (esp_reset_reason()) {
     case ESP_RST_POWERON:  // also the RESET button
@@ -362,6 +378,16 @@ void setup() {
   Serial.println("\nZigbee weather node, step 2");
 
   manualStart = startedByHand();
+  switch (esp_reset_reason()) {
+    case ESP_RST_PANIC:
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:
+      afterCrash = true;
+      Serial.println("Restarted after a crash, skipping the battery this time");
+      break;
+    default: break;
+  }
   if (wakesSinceBattery < BATTERY_EVERY_WAKES) wakesSinceBattery++;
   batteryHour = wakesSinceBattery >= BATTERY_EVERY_WAKES;
 
@@ -378,6 +404,8 @@ void setup() {
   // Tells Zigbee2MQTT not to expect the node to be always reachable. The battery
   // values are placeholders until the first measurement: 100 %, 255 = unknown.
   zbTemperature.setPowerSource(ZB_POWER_SOURCE_BATTERY, 100, 255);
+  batteryVoltageSendable = zbTemperature.allowBatteryVoltageReport();
+  if (!batteryVoltageSendable) Serial.println("Battery voltage cannot be sent, only the percentage");
   Zigbee.addEndpoint(&zbTemperature);
   zbPressure.setManufacturerAndModel("DIY", "WeatherNode");
   if (!zbPressure.begin(260, 1260)) {
@@ -405,7 +433,6 @@ void setup() {
     ESP.restart();
   }
   pairing = esp_zb_bdb_is_factory_new();
-  makeBatteryVoltageReportable();
 }
 
 void loop() {
