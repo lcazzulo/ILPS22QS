@@ -53,7 +53,8 @@ static constexpr bool FAKE_BATTERY = false;
 // Battery voltage, measured on D0 through the 2 x 220 kOhm divider (WIRING.md).
 // To calibrate, divide the pack voltage on a multimeter by the one reported
 // while this is 1.
-static constexpr float BATTERY_CALIBRATION = 1.0f;
+// Measured 18 Dec 2026: 4.04 V on the meter, about 3.96 V reported -> 1.02.
+static constexpr float BATTERY_CALIBRATION = 1.02f;
 static constexpr uint8_t BATTERY_PIN = A0;  // D0
 static constexpr int BATTERY_EVERY_WAKES = 60;
 
