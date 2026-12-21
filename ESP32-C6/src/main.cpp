@@ -46,6 +46,11 @@ static constexpr bool FAKE_LIGHT = false;
 // the real UV index by the one shown while this is 1.
 static constexpr float WINDOW_FACTOR = 1.0f;
 
+// Set to true when an antenna is plugged into the u.FL connector. The board
+// otherwise uses its small built-in ceramic antenna. With this on and no
+// antenna plugged in, the range is very short.
+static constexpr bool EXTERNAL_ANTENNA = true;
+
 // Sends a made-up battery voltage that falls 0.1 V per minute from 4.0 to 3.3 V,
 // then starts over. Also sends it at every wake-up instead of hourly.
 static constexpr bool FAKE_BATTERY = false;
@@ -394,6 +399,14 @@ void setup() {
 
   pinMode(BOOT_PIN, INPUT_PULLUP);
   Wire.begin(SDA, SCL);
+
+  // The XIAO has an RF switch between the built-in and the external antenna.
+  // GPIO3 LOW powers the switch, GPIO14 selects the antenna (HIGH = external).
+  // Set at every wake-up: deep sleep resets the pins.
+  pinMode(WIFI_ENABLE, OUTPUT);
+  digitalWrite(WIFI_ENABLE, LOW);
+  pinMode(WIFI_ANT_CONFIG, OUTPUT);
+  digitalWrite(WIFI_ANT_CONFIG, EXTERNAL_ANTENNA ? HIGH : LOW);
 
   // Measure before the radio starts: it saves energy, and the chip is still cool.
   measure();

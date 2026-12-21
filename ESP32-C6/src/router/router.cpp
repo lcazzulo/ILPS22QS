@@ -23,7 +23,7 @@
 
 // Set to true when an antenna is plugged into the u.FL connector. The board
 // otherwise uses its small built-in ceramic antenna.
-static constexpr bool EXTERNAL_ANTENNA = false;
+static constexpr bool EXTERNAL_ANTENNA = true;
 
 // Transmit power in dBm. The ESP32-C6 goes up to +20. A router is mains
 // powered, so there is no reason to save energy here.
