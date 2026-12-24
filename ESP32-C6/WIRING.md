@@ -21,6 +21,23 @@ XIAO ESP32-C6 + TMP117 + ILPS22QS + SHT45 + LTR390, powered by 3× AA NiMH (Ener
 - Keep the existing address/CS wires or jumpers on the sensor boards.
 - Do not power the sensors from BAT+ (up to 4.2 V).
 
+## Status LED
+
+```
+D3 (GPIO21) ──[330 Ω]──►|── GND
+                     LED (long leg toward the resistor)
+```
+
+- On while the node is awake after RESET, power-on or pairing (about a minute),
+  then a short flash at every wake-up.
+- 330–470 Ω gives a few mA, plenty for a bright LED. A larger resistor makes it
+  dimmer and saves a little more battery.
+- With all the boards' own power LEDs removed, this is the only light.
+- **Quick blinks at start:** 3 = restarted because the supply voltage dipped
+  (check contacts, add the capacitor below), 5 = restarted after a crash.
+- If the supply dips when the radio starts, add 220–470 µF across BAT+ and BAT−
+  (+ leg to BAT+), close to the board.
+
 ## Battery and voltage measurement
 
 ```
@@ -60,6 +77,7 @@ Battery − ────────────┴────┴────�
 - LTR390 board
 - 3× AA NiMH cells and holder
 - 2× 220 kΩ resistors
+- 1× LED and a 330–470 Ω resistor (status light)
 - 1× 100 nF ceramic capacitor (marked "104")
 - Small switch for the battery + wire
 - TFA 98.1114.02 cover (inside Ø 60 × 160 mm)

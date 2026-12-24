@@ -6,6 +6,20 @@
 
 import * as m from 'zigbee-herdsman-converters/lib/modernExtend';
 
+// The node sends two plain numbers on the same cluster (genAnalogInput), one per
+// endpoint, as set in ESP32-C6/src/main.cpp.
+const UV_ENDPOINT = 13;
+const BATTERY_MV_ENDPOINT = 14;
+
+// Reads presentValue only from the given endpoint, so the two numbers don't mix.
+function analogFrom(endpoint, name, decimals) {
+    return (model, msg) => {
+        const value = msg.data.presentValue;
+        if (msg.endpoint.ID !== endpoint || typeof value !== 'number') return;
+        return {[name]: Number(value.toFixed(decimals))};
+    };
+}
+
 export default {
     // Must match setManufacturerAndModel() in ESP32-C6/src/main.cpp.
     zigbeeModel: ['WeatherNode'],
@@ -29,9 +43,23 @@ export default {
             access: 'STATE_GET',
             precision: 1,
             reporting: {min: '10_SECONDS', max: '1_HOUR', change: 1},
+            fzConvert: analogFrom(UV_ENDPOINT, 'uv_index', 1),
         }),
-        // Percentage and voltage (in 0.1 V steps), both sent by the node about
-        // once an hour, so no reporting is set up.
-        m.battery({voltage: true, percentageReporting: false}),
+        // Battery percentage, sent by the node about once an hour, so no
+        // reporting is set up.
+        m.battery({voltage: false, percentageReporting: false}),
+        // Battery voltage in millivolts, sent with the percentage. The standard
+        // Zigbee battery voltage only has 0.1 V steps, so the node sends it as a
+        // plain number instead, under Zigbee2MQTT's usual name.
+        m.numeric({
+            name: 'voltage',
+            cluster: 'genAnalogInput',
+            attribute: 'presentValue',
+            description: 'Battery voltage',
+            unit: 'mV',
+            access: 'STATE',
+            precision: 0,
+            fzConvert: analogFrom(BATTERY_MV_ENDPOINT, 'voltage', 0),
+        }),
     ],
 };

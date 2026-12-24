@@ -6,6 +6,8 @@
 //
 // MeasuredValue stays "unknown" on purpose: each time it is updated, the Zigbee
 // stack sends it by itself, which would double the number of radio messages.
+// It is also made non-reportable: the stack has a fixed number of reporting
+// slots, and this frees one for a value we do send.
 #pragma once
 
 #include <Zigbee.h>
@@ -25,6 +27,7 @@ public:
 
     return setMinMaxValue(lroundf(minHpa), lroundf(maxHpa))
            && setDefaultValue(ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_VALUE_UNKNOWN)
+           && stopReporting(ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_VALUE_ID)
            && add(ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_SCALED_VALUE_ID, ESP_ZB_ZCL_ATTR_TYPE_S16, READ_REPORT, &value)
            && add(ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_MIN_SCALED_VALUE_ID, ESP_ZB_ZCL_ATTR_TYPE_S16, READ, &min)
            && add(ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_MAX_SCALED_VALUE_ID, ESP_ZB_ZCL_ATTR_TYPE_S16, READ, &max)
@@ -40,6 +43,18 @@ public:
   }
 
 private:
+  bool stopReporting(uint16_t id) {
+    esp_zb_attribute_list_t *attr = esp_zb_cluster_list_get_cluster(
+      _cluster_list, ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+    for (; attr; attr = attr->next) {
+      if (attr->attribute.id == id) {
+        attr->attribute.access &= ~ESP_ZB_ZCL_ATTR_ACCESS_REPORTING;
+        return true;
+      }
+    }
+    return false;
+  }
+
   static int16_t toTenths(float hpa) { return lroundf(hpa * 10); }
 
   bool add(uint16_t id, uint8_t type, uint8_t access, void *value) {
