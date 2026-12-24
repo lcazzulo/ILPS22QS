@@ -9,11 +9,16 @@ XIAO ESP32-C6 + TMP117 + ILPS22QS + SHT45 + LTR390, powered by 3× AA NiMH (Ener
 
 | Sensor pin      | XIAO pin    |
 |-----------------|-------------|
-| VCC / VIN / 3V3 | 3V3         |
+| VCC / VIN / 3V3 | D1 (GPIO1)  |
 | GND             | GND         |
 | SDA             | D4 (GPIO22) |
 | SCL             | D5 (GPIO23) |
 
+- The firmware switches D1 on only while measuring (about half a second per
+  wake-up), so the power LEDs on the sensor boards use almost nothing. They
+  should flash briefly once a minute and stay dark in between.
+- Connect nothing else to D1: a pin can only supply about 20 mA.
+- With the sensors on 3V3 instead, the firmware still works, but the LEDs stay on.
 - I2C addresses: TMP117 `0x4a`, ILPS22QS `0x5c`, SHT45 `0x44`, LTR390 `0x53`.
 - SHT45: leave the white PTFE filter on, and mount it in moving air.
 - LTR390: needs a clear view of the sky, through a window that lets UV pass.
@@ -32,7 +37,7 @@ D3 (GPIO21) ──[330 Ω]──►|── GND
   then a short flash at every wake-up.
 - 330–470 Ω gives a few mA, plenty for a bright LED. A larger resistor makes it
   dimmer and saves a little more battery.
-- With all the boards' own power LEDs removed, this is the only light.
+- The sensor boards' own power LEDs also flash at every wake-up, while measuring.
 - **Quick blinks at start:** 3 = restarted because the supply voltage dipped
   (check contacts, add the capacitor below), 5 = restarted after a crash.
 - If the supply dips when the radio starts, add 220–470 µF across BAT+ and BAT−

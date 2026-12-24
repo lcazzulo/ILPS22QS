@@ -2,7 +2,7 @@
 // TMP117 temperature, SHT45 humidity, ILPS22QS pressure, and LTR390 light and UV
 // index to Zigbee2MQTT, sleep again. A missing sensor is skipped. The battery
 // voltage is sent about once an hour, and at every wake-up after RESET.
-// Wiring: see WIRING.md (SDA = D4, SCL = D5, sensors powered from 3V3).
+// Wiring: see WIRING.md (SDA = D4, SCL = D5, sensors powered from D1).
 //
 // The USB serial port disappears while the chip sleeps. Set STAY_AWAKE to true
 // to keep the log visible and send every 10 s instead.
@@ -50,6 +50,11 @@ static constexpr float WINDOW_FACTOR = 1.0f;
 // otherwise uses its small built-in ceramic antenna. With this on and no
 // antenna plugged in, the range is very short.
 static constexpr bool EXTERNAL_ANTENNA = true;
+
+// The sensors get their power from this pin, only while measuring. This keeps
+// the power LEDs on the sensor boards off the rest of the time.
+static constexpr uint8_t SENSOR_POWER_PIN = D1;
+static constexpr uint32_t SENSOR_START_MS = 50;  // from power-on to ready
 
 // External status LED on D3 (through a resistor to GND, see WIRING.md). It stays
 // on while the node is awake after RESET, power-on or pairing, and flashes
@@ -236,11 +241,29 @@ static bool batteryDue() {
   return batteryHour || manualStart || pairing || STAY_AWAKE || FAKE_BATTERY;
 }
 
+static void sensorsOn() {
+  pinMode(SENSOR_POWER_PIN, OUTPUT);
+  digitalWrite(SENSOR_POWER_PIN, HIGH);
+  delay(SENSOR_START_MS);
+  Wire.begin(SDA, SCL);
+}
+
+// Also releases the I2C pins: their pull-ups would otherwise feed a little
+// current into the unpowered sensors.
+static void sensorsOff() {
+  Wire.end();
+  pinMode(SDA, INPUT);
+  pinMode(SCL, INPUT);
+  digitalWrite(SENSOR_POWER_PIN, LOW);
+}
+
 static void measure() {
+  sensorsOn();
   temperature.valid = readTemperature();
   pressure.valid = readPressure();
   humidity.valid = readHumidity();
   light.valid = uvIndex.valid = readLight();
+  sensorsOff();
   if (!temperature.valid) Serial.println("TMP117 not responding");
   if (!pressure.valid) Serial.println("ILPS22QS not responding");
   if (!humidity.valid) Serial.println("SHT45 not responding");
@@ -458,7 +481,6 @@ void setup() {
   batteryHour = wakesSinceBattery >= BATTERY_EVERY_WAKES;
 
   pinMode(BOOT_PIN, INPUT_PULLUP);
-  Wire.begin(SDA, SCL);
 
   // The XIAO has an RF switch between the built-in and the external antenna.
   // GPIO3 LOW powers the switch, GPIO14 selects the antenna (HIGH = external).
