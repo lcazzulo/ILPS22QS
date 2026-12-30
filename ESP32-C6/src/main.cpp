@@ -26,6 +26,11 @@
 
 static constexpr bool STAY_AWAKE = false;
 
+// Set to true to see how long the normal wake-ups take: remembers the times, and
+// after every 5 wake-ups stays awake for 20 s to print them. The USB port is
+// otherwise gone again before the monitor can show anything. Not for batteries.
+static constexpr bool LOG_AWAKE_TIMES = false;
+
 // Set to true to test Zigbee before the TMP117 is soldered: sends the chip's
 // own temperature instead, which reads well above the real one.
 static constexpr bool FAKE_TEMPERATURE = false;
@@ -146,6 +151,17 @@ static bool manualStart = false;  // RESET, switch-on or upload, not a timed wak
 // Kept in RTC memory, which survives deep sleep.
 RTC_DATA_ATTR static uint8_t failedWakes = 0;
 RTC_DATA_ATTR static uint8_t wakesSinceBattery = BATTERY_EVERY_WAKES;  // measure on the first wake
+// For LOG_AWAKE_TIMES, all in ms since the start of the program.
+struct AwakeTimes {
+  uint32_t measured;   // sensors read
+  uint32_t connected;  // back on the network
+  uint32_t done;       // everything sent and answered
+};
+static constexpr int AWAKE_TIMES_COUNT = 5;
+RTC_DATA_ATTR static AwakeTimes awakeTimes[AWAKE_TIMES_COUNT];
+RTC_DATA_ATTR static uint8_t awakeTimesStored = 0;
+static AwakeTimes thisWake = {};
+
 static bool batteryHour = false;  // this timed wake-up should send the battery
 static bool afterCrash = false;   // restarted by a crash or watchdog
 
@@ -441,8 +457,24 @@ static bool startedByHand() {
   }
 }
 
+static void logAwakeTimes() {
+  thisWake.done = millis();
+  awakeTimes[awakeTimesStored++] = thisWake;
+  if (awakeTimesStored < AWAKE_TIMES_COUNT) return;
+  awakeTimesStored = 0;
+  for (int repeat = 0; repeat < 10; repeat++) {  // the monitor needs time to reconnect
+    Serial.println("\nLast wake-ups (ms): measured, connected, done");
+    for (const AwakeTimes &t : awakeTimes) {
+      Serial.printf("  %5lu  %5lu  %5lu\n", (unsigned long)t.measured, (unsigned long)t.connected,
+                    (unsigned long)t.done);
+    }
+    delay(2000);
+  }
+}
+
 static void sleepUntilNextWake() {
   failedWakes = 0;
+  if (LOG_AWAKE_TIMES && !manualStart && !pairing) logAwakeTimes();
   const uint32_t awake = millis();
   deepSleep(awake + 1000 < WAKE_INTERVAL_MS ? WAKE_INTERVAL_MS - awake : 1000);
 }
@@ -492,6 +524,7 @@ void setup() {
 
   // Measure before the radio starts: it saves energy, and the chip is still cool.
   measure();
+  thisWake.measured = millis();
 
   // A timed wake-up only flashes the LED. After RESET or power-on it stays on
   // until the node goes to sleep.
@@ -575,6 +608,7 @@ void loop() {
   if (!wasConnected) {
     wasConnected = true;
     connectedAt = millis();
+    thisWake.connected = connectedAt;
     lastReport = millis();
     Serial.printf("Connected after %lu ms\n", millis());
     sendLatest();
