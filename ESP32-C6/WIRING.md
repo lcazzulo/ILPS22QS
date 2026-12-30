@@ -5,6 +5,11 @@ XIAO ESP32-C6 + TMP117 + ILPS22QS + SHT45 + LTR390, powered by 3× AA NiMH (Ener
 > **Never plug in USB-C while the batteries are connected.** The board's charger is
 > for Li-ion only and can overheat NiMH cells or make them leak. Switch off first.
 
+> **Change wires only with everything off:** battery switch off and USB-C unplugged.
+> Connect the battery only with the switch off, and check the polarity with a meter
+> before switching on. Two boards were damaged in December 2026, see
+> [Damaged boards](#damaged-boards).
+
 ## Sensors (all share the same four wires)
 
 | Sensor pin      | XIAO pin    |
@@ -39,11 +44,31 @@ D3 (GPIO21) ──[330 Ω]──►|── GND
   dimmer and saves a little more battery.
 - The sensor boards' own power LEDs also flash at every wake-up, while measuring.
 - **Quick blinks at start:** 3 = restarted because the supply voltage dipped
-  (check contacts, add the capacitor below), 5 = restarted after a crash.
-- If the supply dips when the radio starts, add 220–470 µF across BAT+ and BAT−
-  (+ leg to BAT+), close to the board.
+  (check the contacts and the 470 µF capacitor), 5 = restarted after a crash.
 
-## Battery and voltage measurement
+## Battery protection
+
+Fit this before connecting the battery to a board.
+
+```
+Battery + ──[PTC fuse 500 mA]──[switch]──┬──────┬──── BAT+
+                                         │      │
+                                    1N5822    470 µF
+                              (stripe to BAT+)  (+ to BAT+)
+                                         │      │
+Battery − ───────────────────────────────┴──────┴──── BAT− / GND
+```
+
+- **1N5822 diode:** does nothing normally. With a reversed battery it carries the
+  current instead of the board, and the fuse then limits it. The stripe must point
+  to BAT+: the other way round, it shorts the battery.
+- **470 µF capacitor (10 V or more):** absorbs the spike at switch-on and helps when
+  the radio starts. Place it close to the board.
+- **Keyed connector** (JST, for example) between holder and board. Check its
+  polarity with a meter: ready-made cables do not all use the same colours.
+- This greatly reduces a reversed voltage but does not remove it completely.
+
+## Battery voltage measurement
 
 ```
 Battery + ──[switch]──┬────────── BAT+
@@ -63,9 +88,39 @@ Battery − ────────────┴────┴────�
 
 ## Checks before first power-up
 
-1. Batteries out: no short between BAT+ and BAT−, or between 3V3 and GND.
-2. Batteries in, switch off: polarity correct, pack at 4.2 V or less.
-3. Switch on: D0 to GND reads about half the pack voltage.
+1. Bare board, no battery or USB: measure the resistance from BAT+ (red) to BAT−
+   (black) once the reading settles. A good board showed about 300 kΩ.
+2. Protection circuit without the board: switch on, about +4 V at the BAT wires
+   with the right polarity. Switch off again.
+3. All connected, batteries out: no short between BAT+ and BAT−, or between 3V3
+   and GND. All sensor VCC wires on D1, none on 3V3.
+4. Batteries in, switch off: polarity correct, pack at 4.2 V or less.
+5. Switch on: D0 to GND reads about half the pack voltage.
+
+After changing the wiring, repeat steps 3 to 5. If the board behaves strangely,
+disconnect everything and repeat step 1.
+
+## Sleep current
+
+Firmware `xiao_c6_sleeptest` (no radio) blinks the status LED 1 to 3 times, then
+sleeps for 40 s. A good bare board drew 22 µA. The divider should add about 9 µA,
+and the sensors on D1 almost nothing.
+
+With the weather node firmware, a meter in the battery line can make the node
+restart when the radio starts.
+
+## Damaged boards
+
+| Board | BAT+ to BAT− | What happened |
+|---|---|---|
+| Good, for comparison | 300 kΩ | 22 µA in deep sleep |
+| First | 270 Ω | About 25 mA in deep sleep, battery empty in under 5 days |
+| Second | 1.4 kΩ | 300 kΩ and 22 µA before. Now erratic; sensors do not work from D1 |
+
+The cause is not certain. The main suspect is a brief reversed contact at the
+battery holder. Moving a jumper while powered is also possible (3V3 is next to
+GND). Do not connect batteries to these boards again. The second one works from a
+USB charger with the sensors on 3V3.
 
 ## Use
 
@@ -85,5 +140,9 @@ Battery − ────────────┴────┴────�
 - 1× LED and a 330–470 Ω resistor (status light)
 - 1× 100 nF ceramic capacitor (marked "104")
 - Small switch for the battery + wire
+- 1× PTC resettable fuse, 500 mA
+- 1× 1N5822 Schottky diode
+- 1× 470 µF electrolytic capacitor, 10 V or more
+- Keyed battery connector (JST, for example)
 - TFA 98.1114.02 cover (inside Ø 60 × 160 mm)
 - Slim plastic box or tube for the electronics
