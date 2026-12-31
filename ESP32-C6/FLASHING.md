@@ -2,8 +2,8 @@
 
 The XIAO has two tiny buttons next to the USB-C connector: **B** (BOOT) and **R** (RESET).
 
-> **With the switch on, USB-C also charges the battery.** Only with a Li-ion cell, and
-> not below 0 °C. See [WIRING.md](WIRING.md).
+> **Switch the battery off before plugging in USB-C.** Otherwise the XIAO charges it.
+> See [WIRING.md](WIRING.md).
 
 Run all commands from the `ESP32-C6` folder.
 

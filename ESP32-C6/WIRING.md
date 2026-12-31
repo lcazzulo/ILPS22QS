@@ -2,9 +2,10 @@
 
 XIAO ESP32-C6 + TMP117 + ILPS22QS + SHT45 + LTR390, powered by one Li-ion cell (3.7 V, 3200 mAh, two wires, JST PH 2.0 plug).
 
-> **Only connect a single 3.7 V Li-ion or LiPo cell, with a protection circuit.** The
-> board charges it whenever USB-C is plugged in and the switch is on. Never use
-> NiMH or alkaline cells with USB-C: they can overheat or leak.
+> **Switch off before plugging in USB-C.** The XIAO charges the battery whenever USB-C
+> is plugged in and the switch is on. We charge it on a separate charger instead, see
+> [Charging](#charging). Only use a single 3.7 V Li-ion or LiPo cell with a protection
+> circuit.
 
 > **Change wires only with everything off:** battery switch off and USB-C unplugged.
 > Connect the battery only with the switch off, and check the polarity with a meter
@@ -135,16 +136,29 @@ USB charger with the sensors on 3V3.
 
 ## Use
 
-- **Programming:** connect USB-C. The switch can be on or off.
-- **Running:** switch on, with or without USB-C.
-- **Charging:** connect USB-C with the switch **on**; with the switch off the battery
-  is not charged. A full charge takes a day or more.
-- **Never charge below 0 °C.** In winter bring the node indoors and let it warm up.
-- Charge where you can see it. Unplug it if the battery or board gets hot. Stop
-  using a battery that is swollen, dented or damaged.
-- A full battery reads about 4.2 V, never more than 4.25 V.
+- **Programming:** switch off, then connect USB-C.
+- **Running:** USB-C unplugged, then switch on.
 - After changing the battery or board, redo `BATTERY_CALIBRATION` in `src/main.cpp`,
   with USB-C unplugged.
+
+## Charging
+
+Use a separate charger board for one Li-ion cell (4.2 V), such as a TP4056 board with
+protection (pads B+, B−, OUT+ and OUT−).
+
+1. Switch the node off and unplug the battery from it. Never connect the battery to the
+   charger and the XIAO at the same time.
+2. Check the polarity, then connect the battery to **B+ and B−**. Most of these boards
+   are not protected against a reversed battery.
+3. Plug USB-C into the charger. At 1 A, a full charge takes about 4 to 5 hours.
+4. When it is full, unplug USB-C, then the battery. It should read about 4.2 V, never
+   more than 4.25 V.
+
+- **Never charge below 0 °C.** In winter bring the battery indoors and let it warm up.
+- Charge on a surface that does not burn, only while someone is home and awake.
+- The charger chip gets quite warm, but the battery should stay barely warm. If it gets
+  hot, swells or smells, unplug the charger.
+- Stop using a battery that is swollen, dented or damaged.
 
 ## Parts
 
@@ -152,7 +166,8 @@ USB charger with the sensors on 3V3.
 - TMP117 and ILPS22QS boards
 - Adafruit SHT45 board with PTFE filter (product 6174)
 - LTR390 board
-- 1× protected Li-ion cell, 3.7 V 3200 mAh, two wires
+- 1× protected Li-ion cell, 3.7 V 3200 mAh, two wires, 70 × 18.5 mm
+- Separate charger board for one Li-ion cell, 4.2 V (TP4056 with protection, for example)
 - 2× 220 kΩ resistors
 - 1× LED and a 330–470 Ω resistor (status light)
 - 1× 100 nF ceramic capacitor (marked "104")
