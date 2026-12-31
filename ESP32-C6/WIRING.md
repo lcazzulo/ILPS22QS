@@ -1,9 +1,10 @@
 # Outdoor Zigbee sensor: wiring memo
 
-XIAO ESP32-C6 + TMP117 + ILPS22QS + SHT45 + LTR390, powered by 3× AA NiMH (Energizer NH15, 2300 mAh).
+XIAO ESP32-C6 + TMP117 + ILPS22QS + SHT45 + LTR390, powered by one Li-ion cell (3.7 V, 3200 mAh, two wires, JST PH 2.0 plug).
 
-> **Never plug in USB-C while the batteries are connected.** The board's charger is
-> for Li-ion only and can overheat NiMH cells or make them leak. Switch off first.
+> **Only connect a single 3.7 V Li-ion or LiPo cell, with a protection circuit.** The
+> board charges it whenever USB-C is plugged in and the switch is on. Never use
+> NiMH or alkaline cells with USB-C: they can overheat or leak.
 
 > **Change wires only with everything off:** battery switch off and USB-C unplugged.
 > Connect the battery only with the switch off, and check the polarity with a meter
@@ -64,8 +65,10 @@ Battery − ──────────────────────�
   to BAT+: the other way round, it shorts the battery.
 - **470 µF capacitor (10 V or more):** absorbs the spike at switch-on and helps when
   the radio starts. Place it close to the board.
-- **Keyed connector** (JST, for example) between holder and board. Check its
-  polarity with a meter: ready-made cables do not all use the same colours.
+- **Keyed connector** (JST PH 2.0) between battery and board. Keyed does not mean the
+  right polarity: ready-made cables do not all use the same colours. Measure the
+  battery plug (V DC, red probe on the red wire: a positive voltage) and check that
+  its + side goes to BAT+.
 - This greatly reduces a reversed voltage but does not remove it completely.
 
 ## Battery voltage measurement
@@ -92,10 +95,10 @@ Battery − ────────────┴────┴────�
    (black) once the reading settles. A good board showed about 300 kΩ.
 2. Protection circuit without the board: switch on, about +4 V at the BAT wires
    with the right polarity. Switch off again.
-3. All connected, batteries out: no short between BAT+ and BAT−, or between 3V3
+3. All connected, battery unplugged: no short between BAT+ and BAT−, or between 3V3
    and GND. All sensor VCC wires on D1, none on 3V3.
-4. Batteries in, switch off: polarity correct, pack at 4.2 V or less.
-5. Switch on: D0 to GND reads about half the pack voltage.
+4. Battery plugged in, switch off: polarity correct, 3.3 to 4.2 V.
+5. Switch on: D0 to GND reads about half the battery voltage.
 
 After changing the wiring, repeat steps 3 to 5. If the board behaves strangely,
 disconnect everything and repeat step 1.
@@ -122,12 +125,26 @@ battery holder. Moving a jumper while powered is also possible (3V3 is next to
 GND). Do not connect batteries to these boards again. The second one works from a
 USB charger with the sensors on 3V3.
 
+## Low battery
+
+- Below 3.3 V the node sends its values one last time, then sleeps and only checks
+  the battery once an hour. It starts again by itself at 3.6 V, or after RESET.
+- This does not replace the cell's own protection circuit.
+- To run on USB without a battery, set `LOW_BATTERY_SLEEP` to `false` in
+  `src/main.cpp`: D0 may otherwise read a false low voltage and stop the node.
+
 ## Use
 
-- **Programming:** switch off, then connect USB-C.
-- **Running:** USB-C unplugged, then switch on.
-- **Charging:** take the cells out and use a NiMH charger. Let them rest for a few
-  hours, then check the pack is at 4.2 V or less before switching on.
+- **Programming:** connect USB-C. The switch can be on or off.
+- **Running:** switch on, with or without USB-C.
+- **Charging:** connect USB-C with the switch **on**; with the switch off the battery
+  is not charged. A full charge takes a day or more.
+- **Never charge below 0 °C.** In winter bring the node indoors and let it warm up.
+- Charge where you can see it. Unplug it if the battery or board gets hot. Stop
+  using a battery that is swollen, dented or damaged.
+- A full battery reads about 4.2 V, never more than 4.25 V.
+- After changing the battery or board, redo `BATTERY_CALIBRATION` in `src/main.cpp`,
+  with USB-C unplugged.
 
 ## Parts
 
@@ -135,7 +152,7 @@ USB charger with the sensors on 3V3.
 - TMP117 and ILPS22QS boards
 - Adafruit SHT45 board with PTFE filter (product 6174)
 - LTR390 board
-- 3× AA NiMH cells and holder
+- 1× protected Li-ion cell, 3.7 V 3200 mAh, two wires
 - 2× 220 kΩ resistors
 - 1× LED and a 330–470 Ω resistor (status light)
 - 1× 100 nF ceramic capacitor (marked "104")
@@ -143,6 +160,6 @@ USB charger with the sensors on 3V3.
 - 1× PTC resettable fuse, 500 mA
 - 1× 1N5822 Schottky diode
 - 1× 470 µF electrolytic capacitor, 10 V or more
-- Keyed battery connector (JST, for example)
+- Keyed battery connector (JST PH 2.0)
 - TFA 98.1114.02 cover (inside Ø 60 × 160 mm)
 - Slim plastic box or tube for the electronics

@@ -78,9 +78,20 @@ static constexpr bool FAKE_BATTERY = false;
 // To calibrate, divide the pack voltage on a multimeter by the one reported
 // while this is 1.
 // Measured 18 Dec 2026: 4.04 V on the meter, about 3.96 V reported -> 1.02.
+// That was on an earlier board: measure again on the current one.
 static constexpr float BATTERY_CALIBRATION = 1.02f;
 static constexpr uint8_t BATTERY_PIN = A0;  // D0
 static constexpr int BATTERY_EVERY_WAKES = 60;
+
+// Protects the Li-ion cell from being emptied too far. Below the first voltage
+// the node sends its values one last time, then only wakes up once an hour to
+// check the battery, without sensors or radio, until it is charged to the second.
+// RESET always starts it normally. Set to false to run on USB without a battery:
+// D0 may then read a false low voltage.
+static constexpr bool LOW_BATTERY_SLEEP = true;
+static constexpr float BATTERY_LOW_VOLTS = 3.3f;
+static constexpr float BATTERY_RESUME_VOLTS = 3.6f;
+static constexpr uint32_t LOW_BATTERY_CHECK_MS = 3600000;
 
 static constexpr uint8_t TEMPERATURE_ENDPOINT = 10;  // also humidity
 static constexpr uint8_t PRESSURE_ENDPOINT = 11;
@@ -162,6 +173,7 @@ RTC_DATA_ATTR static AwakeTimes awakeTimes[AWAKE_TIMES_COUNT];
 RTC_DATA_ATTR static uint8_t awakeTimesStored = 0;
 static AwakeTimes thisWake = {};
 
+RTC_DATA_ATTR static bool batteryLow = false;  // waiting to be charged
 static bool batteryHour = false;  // this timed wake-up should send the battery
 static bool afterCrash = false;   // restarted by a crash or watchdog
 
@@ -220,11 +232,12 @@ static bool readLight() {
   return ltr390.begin() && ltr390.read(light.value, uvIndex.value, WINDOW_FACTOR);
 }
 
-// Remaining charge of 3 NiMH cells from their voltage at rest. NiMH voltage is
-// almost flat for most of the discharge, so this is only a rough guide.
+// Remaining charge of one Li-ion cell from its voltage at rest. Typical values,
+// they differ a little between cells and with temperature.
 static float batteryPercentFromVoltage(float volts) {
-  static const float table[][2] = {{4.05f, 100}, {3.90f, 90}, {3.80f, 75}, {3.75f, 60}, {3.70f, 45},
-                                   {3.65f, 30},  {3.60f, 20}, {3.50f, 10}, {3.40f, 5},  {3.30f, 0}};
+  static const float table[][2] = {{4.15f, 100}, {4.05f, 90}, {3.95f, 80}, {3.87f, 70},
+                                   {3.82f, 60},  {3.77f, 50}, {3.73f, 40}, {3.69f, 30},
+                                   {3.62f, 20},  {3.50f, 10}, {3.40f, 5},  {3.30f, 0}};
   if (volts >= table[0][0]) return 100;
   for (size_t i = 1; i < sizeof(table) / sizeof(table[0]); i++) {
     if (volts >= table[i][0]) {
@@ -457,6 +470,17 @@ static bool startedByHand() {
   }
 }
 
+// True if the battery was measured during this wake-up and is nearly empty.
+static bool batteryNearlyEmpty() {
+  return LOW_BATTERY_SLEEP && !FAKE_BATTERY && batteryMillivolts.valid && batteryVolts < BATTERY_LOW_VOLTS;
+}
+
+static void sleepUntilCharged() {
+  batteryLow = true;
+  Serial.printf("Battery low (%.2f V), waiting until it is charged\n", batteryVolts);
+  deepSleep(LOW_BATTERY_CHECK_MS);
+}
+
 static void logAwakeTimes() {
   thisWake.done = millis();
   awakeTimes[awakeTimesStored++] = thisWake;
@@ -473,6 +497,7 @@ static void logAwakeTimes() {
 }
 
 static void sleepUntilNextWake() {
+  if (batteryNearlyEmpty()) sleepUntilCharged();
   failedWakes = 0;
   if (LOG_AWAKE_TIMES && !manualStart && !pairing) logAwakeTimes();
   const uint32_t awake = millis();
@@ -482,6 +507,7 @@ static void sleepUntilNextWake() {
 // Searching for a lost network uses a lot of energy, so wait longer after each
 // failure: 2, 4, 8, then 16 intervals.
 static void sleepAfterFailure() {
+  if (batteryNearlyEmpty()) sleepUntilCharged();
   if (failedWakes < 4) failedWakes++;
   deepSleep((uint64_t)WAKE_INTERVAL_MS << failedWakes);
 }
@@ -514,6 +540,12 @@ void setup() {
 
   pinMode(BOOT_PIN, INPUT_PULLUP);
 
+  if (batteryLow) {
+    if (!readBattery() || batteryVolts < BATTERY_RESUME_VOLTS) sleepUntilCharged();
+    batteryLow = false;
+    batteryHour = true;  // charged again: send the new value now
+  }
+
   // The XIAO has an RF switch between the built-in and the external antenna.
   // GPIO3 LOW powers the switch, GPIO14 selects the antenna (HIGH = external).
   // Set at every wake-up: deep sleep resets the pins.
@@ -525,6 +557,8 @@ void setup() {
   // Measure before the radio starts: it saves energy, and the chip is still cool.
   measure();
   thisWake.measured = millis();
+  // The radio would only make the voltage dip and restart the node again.
+  if (esp_reset_reason() == ESP_RST_BROWNOUT && batteryNearlyEmpty()) sleepUntilCharged();
 
   // A timed wake-up only flashes the LED. After RESET or power-on it stays on
   // until the node goes to sleep.
