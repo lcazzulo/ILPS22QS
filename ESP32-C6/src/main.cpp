@@ -75,11 +75,10 @@ static constexpr int BLINKS_AFTER_CRASH = 5;     // crash or watchdog
 static constexpr bool FAKE_BATTERY = false;
 
 // Battery voltage, measured on D0 through the 2 x 220 kOhm divider (WIRING.md).
-// To calibrate, divide the pack voltage on a multimeter by the one reported
-// while this is 1.
-// Measured 18 Dec 2026: 4.04 V on the meter, about 3.96 V reported -> 1.02.
-// That was on an earlier board: measure again on the current one.
-static constexpr float BATTERY_CALIBRATION = 1.02f;
+// To calibrate, multiply this by the battery voltage on a multimeter and divide it
+// by the one reported. Repeat after changing the board.
+// Measured 1 Jan 2027: 4.010 V on the meter, 4.051 V reported with 1.02 -> 1.01.
+static constexpr float BATTERY_CALIBRATION = 1.01f;
 static constexpr uint8_t BATTERY_PIN = A0;  // D0
 static constexpr int BATTERY_EVERY_WAKES = 60;
 
@@ -176,6 +175,7 @@ static AwakeTimes thisWake = {};
 RTC_DATA_ATTR static bool batteryLow = false;  // waiting to be charged
 static bool batteryHour = false;  // this timed wake-up should send the battery
 static bool afterCrash = false;   // restarted by a crash or watchdog
+static bool radioStarted = false;
 
 // Called by the Zigbee task when the coordinator answers one of our messages.
 static void onZigbeeResponse(zb_cmd_type_t command, esp_zb_zcl_status_t status,
@@ -297,6 +297,9 @@ static void measure() {
   if (!pressure.valid) Serial.println("ILPS22QS not responding");
   if (!humidity.valid) Serial.println("SHT45 not responding");
   if (!light.valid) Serial.println("LTR390 not responding");
+  // The radio pulls the battery voltage down by about 0.1 V. While staying awake,
+  // keep sending the value measured before it started.
+  if (radioStarted && !FAKE_BATTERY) return;
   if (batteryDue()) {
     batteryPercent.valid = batteryMillivolts.valid = readBattery();
     if (batteryPercent.valid) {
@@ -598,6 +601,7 @@ void setup() {
   esp_zb_cfg_t config = ZIGBEE_DEFAULT_ED_CONFIG();
   config.nwk_cfg.zed_cfg.keep_alive = 10000;  // longer than a normal wake-up
   Zigbee.setTimeout(CONNECT_TIMEOUT_MS);
+  radioStarted = true;
   if (!Zigbee.begin(&config)) {
     Serial.println("Could not reach the saved network");
     if (!STAY_AWAKE) sleepAfterFailure();
